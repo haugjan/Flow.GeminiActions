@@ -17,24 +17,28 @@ internal static class ServiceProvider
     {
         services.AddSingleton(context);
         services.AddSingleton(settings);
-        services.AddSingleton<Func<HttpClient>>(_ =>
-            () =>
+        // One shared client so the TCP/TLS (HTTP/2) connection is reused between
+        // calls instead of paying a new handshake every time. The timeout and the
+        // API key are applied per request by GeminiClient, so settings changes
+        // still take effect immediately.
+        var http = new HttpClient(
+            new SocketsHttpHandler
             {
-                var http = new HttpClient
-                {
-                    BaseAddress = new Uri("https://generativelanguage.googleapis.com/"),
-                    Timeout = TimeSpan.FromSeconds(
-                        Math.Clamp(settings.Timeout.TotalSeconds, 5, 120)
-                    ),
-                };
-                http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-                if (!string.IsNullOrWhiteSpace(settings.ApiKey))
-                    http.DefaultRequestHeaders.Add("x-goog-api-key", settings.ApiKey);
-                return http;
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+                PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+                EnableMultipleHttp2Connections = true,
+                AutomaticDecompression = System.Net.DecompressionMethods.All,
             }
-        );
+        )
+        {
+            BaseAddress = new Uri("https://generativelanguage.googleapis.com/"),
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        services.AddSingleton<Func<HttpClient>>(_ => () => http);
 
-        services.AddScoped<IGeminiClient, GeminiClient.GeminiClient>();
+        services.AddSingleton<IGeminiClient, GeminiClient.GeminiClient>();
         services.AddScoped<IResultCreator, ResultCreator>();
         services.AddScoped<IActionRunner, ActionRunner>();
         services.AddScoped<IConfigurator, Configurator>();

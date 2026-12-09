@@ -1,7 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Flow.GeminiActions.Settings;
 
@@ -15,6 +15,9 @@ internal interface IGeminiClient
         CancellationToken token,
         Func<TimeSpan, Task>? onOverloaded = null
     );
+
+    /// <summary>Opens (or keeps alive) the pooled connection so the next call skips the handshake.</summary>
+    void WarmUp();
 }
 
 internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSettings settings)
@@ -27,6 +30,8 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
 
     // Delays between attempts on overload: 5 s before the second attempt,
     // 10 s before the third. Three attempts total.
+    private static long _lastWarmUpTicks;
+
     private static readonly TimeSpan[] RetryDelays =
     [
         TimeSpan.FromSeconds(5),
@@ -75,13 +80,25 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
         var requestJson = JsonSerializer.Serialize(request);
         var path = $"v1beta/models/{Uri.EscapeDataString(settings.Model)}:generateContent";
 
-        using var client = httpClientFactory();
+        // The shared HttpClient has no timeout of its own; apply the user's per request.
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(settings.Timeout.TotalSeconds, 5, 120)));
+
+        var client = httpClientFactory();
+        using var message = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new StringContent(requestJson, Encoding.UTF8, "application/json"),
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
+        message.Headers.Add("x-goog-api-key", settings.ApiKey);
+
         using var httpResponse = await client
-            .PostAsJsonAsync(path, request, cancellationToken: token)
+            .SendAsync(message, timeoutCts.Token)
             .ConfigureAwait(false);
 
         var rawBody = await httpResponse
-            .Content.ReadAsStringAsync(token)
+            .Content.ReadAsStringAsync(timeoutCts.Token)
             .ConfigureAwait(false);
 
         if (!httpResponse.IsSuccessStatusCode)
@@ -111,6 +128,41 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
             throw new InvalidOperationException("Gemini returned an empty response.");
 
         return output.Trim();
+    }
+
+    public void WarmUp()
+    {
+        if (string.IsNullOrWhiteSpace(settings.ApiKey))
+            return;
+
+        // At most once every 45 s: enough to keep the pooled connection alive.
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref _lastWarmUpTicks);
+        if (last != 0 && now - last < 45_000)
+            return;
+        if (Interlocked.CompareExchange(ref _lastWarmUpTicks, now, last) != last)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var message = new HttpRequestMessage(HttpMethod.Get, "v1beta/models?pageSize=1")
+                {
+                    Version = HttpVersion.Version20,
+                    VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+                };
+                message.Headers.Add("x-goog-api-key", settings.ApiKey);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var _ = await httpClientFactory()
+                    .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best effort only
+            }
+        });
     }
 
     private static bool IsRetryable(HttpStatusCode? status) =>

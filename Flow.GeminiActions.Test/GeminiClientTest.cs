@@ -13,13 +13,12 @@ public class GeminiClientTest
     )
     {
         var handler = new TestHttpMessageHandler();
-        // Match the production factory shape: new HttpClient per call so the
-        // `using var` in GeminiClient.CallAsync doesn't dispose a shared instance.
-        Func<HttpClient> http = () =>
-            new HttpClient(handler, disposeHandler: false)
-            {
-                BaseAddress = new Uri("https://generativelanguage.googleapis.com/"),
-            };
+        // Match the production factory shape: one shared HttpClient.
+        var shared = new HttpClient(handler, disposeHandler: false)
+        {
+            BaseAddress = new Uri("https://generativelanguage.googleapis.com/"),
+        };
+        Func<HttpClient> http = () => shared;
         settings ??= new PluginSettings { ApiKey = "test-key", Model = "gemini-2.5-flash" };
         return (new GeminiClient.GeminiClient(http, settings), handler);
     }
@@ -262,5 +261,21 @@ public class GeminiClientTest
             )
         );
         handler.RequestCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SendsApiKeyPerRequest_AndReusesClient()
+    {
+        var settings = new PluginSettings { ApiKey = "first-key", Model = "gemini-2.5-flash" };
+        var (client, handler) = Build(settings);
+        handler.SetResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""");
+
+        await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+        handler.LastRequest!.Headers.GetValues("x-goog-api-key").ShouldBe(["first-key"]);
+
+        // Changing the key in settings applies to the next call on the same client.
+        settings.ApiKey = "second-key";
+        await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+        handler.LastRequest!.Headers.GetValues("x-goog-api-key").ShouldBe(["second-key"]);
     }
 }
