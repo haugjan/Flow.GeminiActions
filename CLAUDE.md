@@ -8,7 +8,9 @@ Triggered with the `ask` action keyword.
 
 - `Flow.GeminiActions/` — plugin assembly
   - `Main.cs` — entry point, implements `IAsyncPlugin`, `ISettingProvider`
-  - `ServiceProvider.cs` — DI registration (`Microsoft.Extensions.DependencyInjection`)
+  - `ServiceProvider.cs` — DI registration (`Microsoft.Extensions.DependencyInjection`);
+    `GeminiClient/GeminiHttp.cs` builds HttpClients over one shared pooled
+    handler, `GeminiClient/ConnectionWarmer.cs` pre-opens the connection
   - `GeminiClient/`
     - `GeminiClient.cs` — POSTs to
       `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`

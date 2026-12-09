@@ -17,27 +17,14 @@ internal static class ServiceProvider
     {
         services.AddSingleton(context);
         services.AddSingleton(settings);
-        services.AddSingleton<Func<HttpClient>>(_ =>
-            () =>
-            {
-                var http = new HttpClient
-                {
-                    BaseAddress = new Uri("https://generativelanguage.googleapis.com/"),
-                    Timeout = TimeSpan.FromSeconds(
-                        Math.Clamp(settings.Timeout.TotalSeconds, 5, 120)
-                    ),
-                };
-                http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-                if (!string.IsNullOrWhiteSpace(settings.ApiKey))
-                    http.DefaultRequestHeaders.Add("x-goog-api-key", settings.ApiKey);
-                return http;
-            }
-        );
+        // Clients share one pooled handler, so the connection is reused.
+        services.AddSingleton(GeminiHttp.CreateFactory(settings));
 
         services.AddScoped<IGeminiClient, GeminiClient.GeminiClient>();
         services.AddScoped<IResultCreator, ResultCreator>();
         services.AddScoped<IActionRunner, ActionRunner>();
         services.AddScoped<IConfigurator, Configurator>();
         services.AddScoped<SettingsViewModel>();
+        services.AddSingleton<ConnectionWarmer>();
     }
 }
