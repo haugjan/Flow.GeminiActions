@@ -263,4 +263,64 @@ public class GeminiClientTest
         );
         handler.RequestCount.ShouldBe(1);
     }
+
+    [Fact]
+    public async Task GenerateAsync_SendsThinkingBudget_ForGemini2()
+    {
+        var (client, handler) = Build();
+        handler.SetResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""");
+
+        await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+
+        handler.LastRequestBody.ShouldContain("\"thinkingBudget\":0");
+        handler.LastRequestBody.ShouldNotContain("thinkingLevel");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SendsMinimalThinkingLevel_ForGemini3()
+    {
+        var settings = new PluginSettings { ApiKey = "k", Model = "gemini-3.1-flash-lite-t1" };
+        var (client, handler) = Build(settings);
+        handler.SetResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""");
+
+        await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+
+        handler.LastRequestBody.ShouldContain("\"thinkingLevel\":\"minimal\"");
+        handler.LastRequestBody.ShouldNotContain("thinkingBudget");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SendsLowThinkingLevel_ForGemini4()
+    {
+        var settings = new PluginSettings { ApiKey = "k", Model = "gemini-4-hydrogen-t1" };
+        var (client, handler) = Build(settings);
+        handler.SetResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""");
+
+        await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+
+        handler.LastRequestBody.ShouldContain("\"thinkingLevel\":\"low\"");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_StepsDownThinkingLevel_WhenModelRejectsIt()
+    {
+        var settings = new PluginSettings { ApiKey = "k", Model = "gemini-3.9-test-t2" };
+        var (client, handler) = Build(settings);
+        handler.EnqueueResponse(
+            HttpStatusCode.BadRequest,
+            """{"error":{"code":400,"message":"Thinking level MINIMAL is not supported for this model."}}"""
+        );
+        handler.EnqueueResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""");
+
+        var result = await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+
+        result.ShouldBe("ok");
+        handler.RequestCount.ShouldBe(2);
+        handler.LastRequestBody.ShouldContain("\"thinkingLevel\":\"low\"");
+
+        // Learned: the next call goes straight to "low".
+        handler.SetResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}""");
+        await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+        handler.RequestCount.ShouldBe(3);
+    }
 }

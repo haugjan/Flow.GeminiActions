@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Flow.GeminiActions.Settings;
 
 namespace Flow.GeminiActions.GeminiClient;
@@ -17,7 +19,7 @@ internal interface IGeminiClient
     );
 }
 
-internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSettings settings)
+internal sealed partial class GeminiClient(Func<HttpClient> httpClientFactory, PluginSettings settings)
     : IGeminiClient
 {
     private static readonly string DiagLogPath = Path.Combine(
@@ -32,6 +34,12 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
         TimeSpan.FromSeconds(5),
         TimeSpan.FromSeconds(10),
     ];
+
+    // Thinking config learned at runtime for models that rejected the default one
+    // (e.g. "Thinking level MINIMAL is not supported for this model").
+    private static readonly ConcurrentDictionary<string, ThinkingMode> LearnedThinking = new(
+        StringComparer.OrdinalIgnoreCase
+    );
 
     public async Task<string> GenerateAsync(
         string instruction,
@@ -49,7 +57,8 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
         {
             try
             {
-                return await CallAsync(instruction, text, token).ConfigureAwait(false);
+                return await CallWithThinkingFallbackAsync(instruction, text, token)
+                    .ConfigureAwait(false);
             }
             catch (HttpRequestException ex)
                 when (onOverloaded is not null
@@ -62,14 +71,90 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
         }
     }
 
-    private async Task<string> CallAsync(string instruction, string text, CancellationToken token)
+    private async Task<string> CallWithThinkingFallbackAsync(
+        string instruction,
+        string text,
+        CancellationToken token
+    )
+    {
+        var model = settings.Model;
+        var mode = ThinkingFor(model);
+        while (true)
+        {
+            try
+            {
+                return await CallAsync(mode, instruction, text, token).ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.BadRequest
+                    && ex.Message.Contains("thinking", StringComparison.OrdinalIgnoreCase)
+                    && mode != ThinkingMode.None
+                )
+            {
+                // The model rejected our thinking config: step down and remember it.
+                mode = mode switch
+                {
+                    ThinkingMode.Budget0 => ThinkingMode.Minimal,
+                    ThinkingMode.Minimal => ThinkingMode.Low,
+                    _ => ThinkingMode.None,
+                };
+                LearnedThinking[model] = mode;
+            }
+        }
+    }
+
+    internal enum ThinkingMode
+    {
+        None,
+        Budget0,
+        Minimal,
+        Low,
+    }
+
+    [GeneratedRegex(@"gemini-(\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex MajorVersionRegex();
+
+    // Gemini 2.x disables thinking with thinkingBudget: 0, but Gemini 3+ rejects that
+    // with 400 INVALID_ARGUMENT and expects thinkingLevel instead. Gemini 4 models
+    // reject "minimal" and need "low".
+    internal static ThinkingMode ThinkingFor(string model)
+    {
+        if (LearnedThinking.TryGetValue(model, out var learned))
+            return learned;
+
+        var match = MajorVersionRegex().Match(model);
+        if (!match.Success)
+            return ThinkingMode.Minimal; // aliases such as gemini-flash-lite-latest
+        var major = int.Parse(match.Groups[1].Value);
+        return major switch
+        {
+            < 3 => ThinkingMode.Budget0,
+            3 => ThinkingMode.Minimal,
+            _ => ThinkingMode.Low,
+        };
+    }
+
+    private static GeminiThinkingConfig ToConfig(ThinkingMode mode) =>
+        mode switch
+        {
+            ThinkingMode.Budget0 => new GeminiThinkingConfig(ThinkingBudget: 0),
+            ThinkingMode.Minimal => new GeminiThinkingConfig(ThinkingLevel: "minimal"),
+            _ => new GeminiThinkingConfig(ThinkingLevel: "low"),
+        };
+
+    private async Task<string> CallAsync(
+        ThinkingMode mode,
+        string instruction,
+        string text,
+        CancellationToken token
+    )
     {
         var request = new GeminiRequest(
             SystemInstruction: new GeminiContent(Parts: [new GeminiPart(Text: instruction)]),
             Contents: [new GeminiContent(Parts: [new GeminiPart(Text: text)])],
-            GenerationConfig: new GeminiGenerationConfig(
-                ThinkingConfig: new GeminiThinkingConfig(ThinkingBudget: 0)
-            )
+            GenerationConfig: mode == ThinkingMode.None
+                ? null
+                : new GeminiGenerationConfig(ThinkingConfig: ToConfig(mode))
         );
 
         var requestJson = JsonSerializer.Serialize(request);
