@@ -12,6 +12,8 @@ Triggered with the `ask` action keyword.
     `GeminiClient/GeminiHttp.cs` builds HttpClients over one shared pooled
     handler, `GeminiClient/ConnectionWarmer.cs` pre-opens the connection
   - `GeminiClient/`
+    - `GeminiClient.Fallback.cs` — model chain (`Model` + `FallbackModels`),
+      hedged requests (`HedgeDelayMs`) and per-model cooldown
     - `GeminiClient.cs` — POSTs to
       `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`
       and returns the first candidate text

@@ -88,6 +88,19 @@ Open Flow Launcher → Settings → Plugins → **Gemini Actions**:
   model accepts) automatically: `thinkingBudget: 0` for Gemini 2.x,
   `thinkingLevel: "minimal"` for Gemini 3.x, `"low"` for Gemini 4.
 - **Timeout** — request timeout in seconds (5–120).
+- **Fallback models** — comma-separated list tried in order when the main
+  model is overloaded (503), rate-limited (429), times out or is not
+  available on your key. Defaults to `gemini-3.6-flash, gemini-flash-lite-latest,
+  gemini-3.5-flash-lite`. Leave empty to only use the main model.
+- **Hedge delay (ms)** — if the current model has not answered after this
+  long, the next model is asked in parallel and the first answer wins
+  (default `1800`, `0` disables it).
+
+A model that was overloaded, rate-limited, timed out or lost a hedge race
+is moved to the back of the list for a few minutes (5–10 min, 60 min if it
+is unavailable), so during peak hours requests go straight to a model that
+is answering. If every model is busy, the whole list is retried after a
+short countdown.
 - **Actions** — title, short description (shown as the result subtitle)
   and the full instruction text sent to Gemini. *Reset to defaults*
   restores the three built-in prompts.

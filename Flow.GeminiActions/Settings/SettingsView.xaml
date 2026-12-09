@@ -16,6 +16,8 @@
       <RowDefinition Height="auto" />
       <RowDefinition Height="auto" />
       <RowDefinition Height="auto" />
+      <RowDefinition Height="auto" />
+      <RowDefinition Height="auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
     <Grid.ColumnDefinitions>
@@ -91,6 +93,44 @@
     <TextBlock
       Grid.Row="3"
       Grid.Column="0"
+      Margin="{StaticResource SettingPanelItemRightTopBottomMargin}"
+      VerticalAlignment="Center"
+      FontSize="14"
+      Text="Fallback models"
+    />
+    <TextBox
+      Grid.Row="3"
+      Grid.Column="1"
+      MaxWidth="400"
+      Margin="{StaticResource SettingPanelItemRightTopBottomMargin}"
+      HorizontalAlignment="Left"
+      VerticalAlignment="Center"
+      ToolTip="Comma-separated. Used in order when the main model is busy, slow or unavailable."
+      Text="{Binding FallbackModelsText, UpdateSourceTrigger=LostFocus}"
+    />
+    <TextBlock
+      Grid.Row="4"
+      Grid.Column="0"
+      Margin="{StaticResource SettingPanelItemRightTopBottomMargin}"
+      VerticalAlignment="Center"
+      FontSize="14"
+      Text="Hedge delay (ms)"
+    />
+    <TextBox
+      Grid.Row="4"
+      Grid.Column="1"
+      MaxWidth="120"
+      Margin="{StaticResource SettingPanelItemRightTopBottomMargin}"
+      HorizontalAlignment="Left"
+      VerticalAlignment="Center"
+      PreviewTextInput="NumberValidationTextBox"
+      ToolTip="If the model has not answered after this many ms, the next model is asked in parallel. 0 = off."
+      Text="{Binding HedgeDelayMs, UpdateSourceTrigger=PropertyChanged}"
+    />
+
+    <TextBlock
+      Grid.Row="5"
+      Grid.Column="0"
       Grid.ColumnSpan="2"
       Margin="{StaticResource SettingPanelItemRightTopBottomMargin}"
       FontSize="14"
@@ -98,7 +138,7 @@
       Text="Actions"
     />
 
-    <Grid Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2">
+    <Grid Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="2">
       <Grid.RowDefinitions>
         <RowDefinition Height="auto" />
         <RowDefinition Height="*" />

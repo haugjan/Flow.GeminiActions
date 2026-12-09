@@ -13,11 +13,12 @@ internal interface IGeminiClient
         string instruction,
         string text,
         CancellationToken token,
-        Func<TimeSpan, Task>? onOverloaded = null
+        Func<TimeSpan, Task>? onOverloaded = null,
+        Action<string>? onStatus = null
     );
 }
 
-internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSettings settings)
+internal sealed partial class GeminiClient(Func<HttpClient> httpClientFactory, PluginSettings settings)
     : IGeminiClient
 {
     private static readonly string DiagLogPath = Path.Combine(
@@ -25,19 +26,21 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
         "GeminiActions-diagnostics.log"
     );
 
-    // Delays between attempts on overload: 5 s before the second attempt,
-    // 10 s before the third. Three attempts total.
+    // When every model in the chain is busy: wait 2 s before the second round,
+    // 5 s before the third. Three rounds total. (Failover between models inside
+    // a round is immediate; see GeminiClient.Fallback.cs.)
     private static readonly TimeSpan[] RetryDelays =
     [
+        TimeSpan.FromSeconds(2),
         TimeSpan.FromSeconds(5),
-        TimeSpan.FromSeconds(10),
     ];
 
     public async Task<string> GenerateAsync(
         string instruction,
         string text,
         CancellationToken token,
-        Func<TimeSpan, Task>? onOverloaded = null
+        Func<TimeSpan, Task>? onOverloaded = null,
+        Action<string>? onStatus = null
     )
     {
         if (string.IsNullOrWhiteSpace(settings.ApiKey))
@@ -49,12 +52,13 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
         {
             try
             {
-                return await CallAsync(instruction, text, token).ConfigureAwait(false);
+                return await RunChainAsync(instruction, text, onStatus, token).ConfigureAwait(false);
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex)
                 when (onOverloaded is not null
                     && attempt < RetryDelays.Length
-                    && IsRetryable(ex.StatusCode)
+                    && IsRetryableError(ex)
+                    && !token.IsCancellationRequested
                 )
             {
                 await onOverloaded(RetryDelays[attempt]).ConfigureAwait(false);

@@ -9,12 +9,26 @@ public sealed class PluginSettings
         Model = "gemini-3.1-flash-lite";
         Timeout = TimeSpan.FromSeconds(30);
         Actions = DefaultActions();
+        FallbackModels = DefaultFallbackModels();
+        HedgeDelayMs = 1800;
     }
 
     public string ApiKey { get; set; }
     public string Model { get; set; }
     public TimeSpan Timeout { get; set; }
     public List<GeminiAction> Actions { get; set; }
+
+    /// <summary>Tried in order when the main model is busy, slow or unavailable.</summary>
+    public List<string> FallbackModels { get; set; }
+
+    /// <summary>
+    /// If the current model has not answered after this many milliseconds, the next
+    /// model is queried in parallel and the first answer wins. 0 disables it.
+    /// </summary>
+    public int HedgeDelayMs { get; set; }
+
+    public static List<string> DefaultFallbackModels() =>
+        ["gemini-3.6-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite"];
 
     public static List<GeminiAction> DefaultActions() =>
         [
