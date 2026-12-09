@@ -93,7 +93,7 @@ internal sealed class ResultCreator(
         // Allow headroom on top of the user-configured timeout so the
         // overload retry window (5 s + 10 s + three attempts) doesn't tip
         // the whole operation into a hard timeout.
-        var totalBudget = TimeSpan.FromSeconds(Math.Max(5, settings.Timeout.TotalSeconds) * 3 + 15);
+        var totalBudget = TimeSpan.FromSeconds(Math.Max(5, settings.Timeout.TotalSeconds) * 3 + 10);
         using var cts = new CancellationTokenSource(totalBudget);
         var userCancelled = false;
         using var escHook = new EscapeHook(() =>
@@ -109,7 +109,8 @@ internal sealed class ResultCreator(
                     action.Instruction,
                     text,
                     cts.Token,
-                    onOverloaded: delay => CountdownAsync(overlay, action.Title, delay, cts.Token)
+                    onOverloaded: delay => CountdownAsync(overlay, action.Title, delay, cts.Token),
+                    onStatus: model => UpdateOverlayTitle(overlay, $"Gemini · {action.Title} ({model})")
                 )
                 .ConfigureAwait(false);
 
@@ -144,7 +145,7 @@ internal sealed class ResultCreator(
         var seconds = (int)Math.Ceiling(delay.TotalSeconds);
         for (var s = seconds; s > 0; s--)
         {
-            UpdateOverlayTitle(overlay, $"Gemini overloaded · retrying in {s}s ...");
+            UpdateOverlayTitle(overlay, $"All models busy · retrying in {s}s ...");
             await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
         }
         UpdateOverlayTitle(overlay, $"Gemini · {actionTitle} (retry)");

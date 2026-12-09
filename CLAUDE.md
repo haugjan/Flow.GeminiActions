@@ -22,7 +22,7 @@ Triggered with the `ask` action keyword.
       Gemini call on a background `Task`, copies to clipboard via the
       WPF dispatcher, and surfaces a toast through `context.API.ShowMsg`
   - `Settings/` — WPF settings panel
-    - `PluginSettings.cs` — `ApiKey`, `Model` (default `gemini-3.1-flash-lite`), `Timeout`, `Actions`;
+    - `PluginSettings.cs` — `ApiKey`, `Model` (default `gemini-3.1-flash-lite`), `FallbackModels`, `HedgeDelayMs`, `Timeout`, `Actions`;
       `DefaultActions()` seeds Translate / Correct / Bullets-to-text
     - `GeminiAction.cs` — `Title`, `Description`, `Instruction`
     - `SettingsView.xaml(.cs)`, `SettingsViewModel.cs`, `Configurator.cs`

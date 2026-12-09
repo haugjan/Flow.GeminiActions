@@ -5,14 +5,32 @@ public sealed class PluginSettings
     public PluginSettings()
     {
         ApiKey = string.Empty;
-        // gemini-2.5-flash-lite is no longer available to new API keys (404).
-        Model = "gemini-3.1-flash-lite";
-        Timeout = TimeSpan.FromSeconds(30);
+        Model = DefaultModel;
+        FallbackModels = DefaultFallbackModels();
+        HedgeDelayMs = 1800;
+        Timeout = TimeSpan.FromSeconds(20);
         Actions = DefaultActions();
     }
 
     public string ApiKey { get; set; }
+    // gemini-2.5-flash-lite is no longer available to new API keys (404).
+    // gemini-3.1-flash-lite was the fastest free-tier model in our measurements
+    // (Dec 2026): ~0.7-2 s for a short translation vs ~10 s for gemini-3.5-flash-lite.
+    public const string DefaultModel = "gemini-3.1-flash-lite";
+
     public string Model { get; set; }
+
+    /// <summary>Tried in order when the main model is overloaded, slow or unavailable.</summary>
+    public List<string> FallbackModels { get; set; }
+
+    /// <summary>
+    /// If the current model has not answered after this many milliseconds, the next
+    /// model is queried in parallel and the first answer wins. 0 disables it.
+    /// </summary>
+    public int HedgeDelayMs { get; set; }
+
+    public static List<string> DefaultFallbackModels() =>
+        ["gemini-3.6-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite"];
     public TimeSpan Timeout { get; set; }
     public List<GeminiAction> Actions { get; set; }
 
