@@ -62,18 +62,48 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
         }
     }
 
-    private async Task<string> CallAsync(string instruction, string text, CancellationToken token)
+    private Task<string> CallAsync(string instruction, string text, CancellationToken token) =>
+        CallAsync(settings.Model, instruction, text, token);
+
+    private async Task<string> CallAsync(
+        string model,
+        string instruction,
+        string text,
+        CancellationToken token
+    )
+    {
+        var thinking = ThinkingPolicy.For(model);
+        while (true)
+        {
+            try
+            {
+                return await SendAsync(model, thinking, instruction, text, token)
+                    .ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex)
+                when (ThinkingPolicy.TryStepDown(model, ex, ref thinking))
+            {
+                // The model rejected the thinking config; retry with the next one.
+            }
+        }
+    }
+
+    private async Task<string> SendAsync(
+        string model,
+        ThinkingMode thinking,
+        string instruction,
+        string text,
+        CancellationToken token
+    )
     {
         var request = new GeminiRequest(
             SystemInstruction: new GeminiContent(Parts: [new GeminiPart(Text: instruction)]),
             Contents: [new GeminiContent(Parts: [new GeminiPart(Text: text)])],
-            GenerationConfig: new GeminiGenerationConfig(
-                ThinkingConfig: new GeminiThinkingConfig(ThinkingBudget: 0)
-            )
+            GenerationConfig: ThinkingPolicy.ToGenerationConfig(thinking)
         );
 
         var requestJson = JsonSerializer.Serialize(request);
-        var path = $"v1beta/models/{Uri.EscapeDataString(settings.Model)}:generateContent";
+        var path = $"v1beta/models/{Uri.EscapeDataString(model)}:generateContent";
 
         using var client = httpClientFactory();
         using var httpResponse = await client
@@ -87,7 +117,7 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
         if (!httpResponse.IsSuccessStatusCode)
         {
             var detail = TryExtractErrorMessage(rawBody) ?? rawBody;
-            WriteDiagLog(settings.Model, instruction, text, requestJson, (int)httpResponse.StatusCode, rawBody, error: detail);
+            WriteDiagLog(model, instruction, text, requestJson, (int)httpResponse.StatusCode, rawBody, error: detail);
             throw new HttpRequestException(
                 $"Gemini API returned {(int)httpResponse.StatusCode} {httpResponse.StatusCode}: {detail}",
                 inner: null,
@@ -99,13 +129,13 @@ internal sealed class GeminiClient(Func<HttpClient> httpClientFactory, PluginSet
 
         if (data?.Error is { } err)
         {
-            WriteDiagLog(settings.Model, instruction, text, requestJson, (int)httpResponse.StatusCode, rawBody, error: err.Message);
+            WriteDiagLog(model, instruction, text, requestJson, (int)httpResponse.StatusCode, rawBody, error: err.Message);
             throw new HttpRequestException($"Gemini API error: {err.Message}");
         }
 
         var output = data?.FirstText();
 
-        WriteDiagLog(settings.Model, instruction, text, requestJson, (int)httpResponse.StatusCode, rawBody, output: output);
+        WriteDiagLog(model, instruction, text, requestJson, (int)httpResponse.StatusCode, rawBody, output: output);
 
         if (string.IsNullOrWhiteSpace(output))
             throw new InvalidOperationException("Gemini returned an empty response.");

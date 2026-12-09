@@ -5,7 +5,8 @@ public sealed class PluginSettings
     public PluginSettings()
     {
         ApiKey = string.Empty;
-        Model = "gemini-2.5-flash-lite";
+        // gemini-2.5-flash-lite returns 404 for new API keys.
+        Model = "gemini-3.1-flash-lite";
         Timeout = TimeSpan.FromSeconds(30);
         Actions = DefaultActions();
     }

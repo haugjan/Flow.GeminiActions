@@ -19,7 +19,7 @@ public class PluginSettingsTest
     {
         var settings = new PluginSettings();
 
-        settings.Model.ShouldBe("gemini-2.5-flash-lite");
+        settings.Model.ShouldBe("gemini-3.1-flash-lite");
     }
 
     [Fact]

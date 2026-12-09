@@ -82,9 +82,11 @@ Open Flow Launcher → Settings → Plugins → **Gemini Actions**:
 - **Gemini API Key** — get one from
   [aistudio.google.com](https://aistudio.google.com/app/apikey). Stored
   as a `PasswordBox` value in your Flow Launcher settings JSON.
-- **Model** — defaults to `gemini-2.5-flash-lite`. Any model exposed by the
+- **Model** — defaults to `gemini-3.1-flash-lite`. Any model exposed by the
   `generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`
-  endpoint works.
+  endpoint works. Thinking is turned off (or set to the lowest level the
+  model accepts) automatically: `thinkingBudget: 0` for Gemini 2.x,
+  `thinkingLevel: "minimal"` for Gemini 3.x, `"low"` for Gemini 4.
 - **Timeout** — request timeout in seconds (5–120).
 - **Actions** — title, short description (shown as the result subtitle)
   and the full instruction text sent to Gemini. *Reset to defaults*

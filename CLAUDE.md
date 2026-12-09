@@ -15,6 +15,9 @@ Triggered with the `ask` action keyword.
       and returns the first candidate text
     - `GeminiRequest.cs`, `GeminiResponse.cs` — DTOs for the JSON
       payloads
+    - `ThinkingPolicy.cs` — picks the thinking config per model
+      (`thinkingBudget: 0` for 2.x, `thinkingLevel` for 3.x/4) and steps
+      down when a model rejects it
   - `Actions/`
     - `ActionRunner.cs` — turns the user query (or clipboard) into a list
       of `Result`s, one per configured action
