@@ -8,13 +8,20 @@ Triggered with the `ask` action keyword.
 
 - `Flow.GeminiActions/` — plugin assembly
   - `Main.cs` — entry point, implements `IAsyncPlugin`, `ISettingProvider`
-  - `ServiceProvider.cs` — DI registration (`Microsoft.Extensions.DependencyInjection`)
+  - `ServiceProvider.cs` — DI registration (`Microsoft.Extensions.DependencyInjection`);
+    `GeminiClient/GeminiHttp.cs` builds HttpClients over one shared pooled
+    handler, `GeminiClient/ConnectionWarmer.cs` pre-opens the connection
   - `GeminiClient/`
+    - `GeminiClient.Fallback.cs` — model chain (`Model` + `FallbackModels`),
+      hedged requests (`HedgeDelayMs`) and per-model cooldown
     - `GeminiClient.cs` — POSTs to
       `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`
       and returns the first candidate text
     - `GeminiRequest.cs`, `GeminiResponse.cs` — DTOs for the JSON
       payloads
+    - `ThinkingPolicy.cs` — picks the thinking config per model
+      (`thinkingBudget: 0` for 2.x, `thinkingLevel` for 3.x/4) and steps
+      down when a model rejects it
   - `Actions/`
     - `ActionRunner.cs` — turns the user query (or clipboard) into a list
       of `Result`s, one per configured action

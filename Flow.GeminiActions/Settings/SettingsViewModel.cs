@@ -58,6 +58,31 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
+    public string FallbackModelsText
+    {
+        get => string.Join(", ", _settings.FallbackModels ?? []);
+        set
+        {
+            _settings.FallbackModels = (value ?? string.Empty)
+                .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+            OnPropertyChanged();
+        }
+    }
+
+    public string HedgeDelayMs
+    {
+        get => _settings.HedgeDelayMs.ToString();
+        set
+        {
+            if (int.TryParse(value, out var ms) && ms >= 0)
+            {
+                _settings.HedgeDelayMs = ms;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     public ICommand AddActionCommand { get; }
     public ICommand RemoveActionCommand { get; }
     public ICommand ResetDefaultsCommand { get; }

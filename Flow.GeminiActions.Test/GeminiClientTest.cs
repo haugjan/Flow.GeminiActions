@@ -20,7 +20,13 @@ public class GeminiClientTest
             {
                 BaseAddress = new Uri("https://generativelanguage.googleapis.com/"),
             };
-        settings ??= new PluginSettings { ApiKey = "test-key", Model = "gemini-2.5-flash" };
+        settings ??= new PluginSettings
+        {
+            ApiKey = "test-key",
+            Model = "gemini-2.5-flash",
+            FallbackModels = ["gemini-fallback"],
+            HedgeDelayMs = 0,
+        };
         return (new GeminiClient.GeminiClient(http, settings), handler);
     }
 
@@ -138,7 +144,7 @@ public class GeminiClientTest
     }
 
     [Fact]
-    public async Task GenerateAsync_RetriesOnce_OnOverload_WhenCallbackProvided()
+    public async Task GenerateAsync_FailsOverToNextModel_OnOverload_WithoutWaiting()
     {
         var (client, handler) = Build();
         handler.EnqueueResponse(
@@ -147,10 +153,11 @@ public class GeminiClientTest
         );
         handler.EnqueueResponse(
             HttpStatusCode.OK,
-            """{"candidates":[{"content":{"parts":[{"text":"second try wins"}]}}]}"""
+            """{"candidates":[{"content":{"parts":[{"text":"fallback wins"}]}}]}"""
         );
 
         var callbackInvoked = false;
+        string? status = null;
         var result = await client.GenerateAsync(
             "i",
             "t",
@@ -159,16 +166,19 @@ public class GeminiClientTest
             {
                 callbackInvoked = true;
                 return Task.CompletedTask;
-            }
+            },
+            onStatus: m => status = m
         );
 
-        result.ShouldBe("second try wins");
-        callbackInvoked.ShouldBeTrue();
+        result.ShouldBe("fallback wins");
+        callbackInvoked.ShouldBeFalse();
+        status.ShouldBe("gemini-fallback");
         handler.RequestCount.ShouldBe(2);
+        handler.LastRequest!.RequestUri!.ToString().ShouldContain("models/gemini-fallback:generateContent");
     }
 
     [Fact]
-    public async Task GenerateAsync_RetriesOnce_OnRateLimit_WhenCallbackProvided()
+    public async Task GenerateAsync_FailsOver_OnRateLimit()
     {
         var (client, handler) = Build();
         handler.EnqueueResponse(HttpStatusCode.TooManyRequests, """{"error":{"code":429}}""");
@@ -177,26 +187,21 @@ public class GeminiClientTest
             """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"""
         );
 
-        var result = await client.GenerateAsync(
-            "i",
-            "t",
-            TestContext.Current.CancellationToken,
-            onOverloaded: _ => Task.CompletedTask
-        );
+        var result = await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
 
         result.ShouldBe("ok");
         handler.RequestCount.ShouldBe(2);
     }
 
     [Fact]
-    public async Task GenerateAsync_RetriesTwice_OnRepeatedOverload()
+    public async Task GenerateAsync_RetriesWholeChain_WhenAllModelsOverloaded()
     {
         var (client, handler) = Build();
         handler.EnqueueResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
         handler.EnqueueResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
         handler.EnqueueResponse(
             HttpStatusCode.OK,
-            """{"candidates":[{"content":{"parts":[{"text":"third try wins"}]}}]}"""
+            """{"candidates":[{"content":{"parts":[{"text":"second round wins"}]}}]}"""
         );
 
         var delays = new List<TimeSpan>();
@@ -211,18 +216,16 @@ public class GeminiClientTest
             }
         );
 
-        result.ShouldBe("third try wins");
+        result.ShouldBe("second round wins");
         handler.RequestCount.ShouldBe(3);
-        delays.ShouldBe([TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)]);
+        delays.ShouldBe([TimeSpan.FromSeconds(2)]);
     }
 
     [Fact]
-    public async Task GenerateAsync_GivesUpAfterThreeOverloads()
+    public async Task GenerateAsync_GivesUpAfterThreeRounds()
     {
         var (client, handler) = Build();
-        handler.EnqueueResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
-        handler.EnqueueResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
-        handler.EnqueueResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
+        handler.SetResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
 
         await Should.ThrowAsync<HttpRequestException>(() =>
             client.GenerateAsync(
@@ -232,11 +235,11 @@ public class GeminiClientTest
                 onOverloaded: _ => Task.CompletedTask
             )
         );
-        handler.RequestCount.ShouldBe(3);
+        handler.RequestCount.ShouldBe(6); // 3 rounds x 2 models
     }
 
     [Fact]
-    public async Task GenerateAsync_DoesNotRetry_WhenCallbackIsNull()
+    public async Task GenerateAsync_SingleRound_WhenCallbackIsNull()
     {
         var (client, handler) = Build();
         handler.SetResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
@@ -244,7 +247,7 @@ public class GeminiClientTest
         await Should.ThrowAsync<HttpRequestException>(() =>
             client.GenerateAsync("i", "t", TestContext.Current.CancellationToken)
         );
-        handler.RequestCount.ShouldBe(1);
+        handler.RequestCount.ShouldBe(2);
     }
 
     [Fact]
@@ -262,5 +265,54 @@ public class GeminiClientTest
             )
         );
         handler.RequestCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_RemembersOverloadedModel_AndSkipsItNextTime()
+    {
+        var (client, handler) = Build();
+        handler.EnqueueResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
+        handler.EnqueueResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}""");
+        await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+
+        client.CoolingDown.ShouldBe(["gemini-2.5-flash"]);
+
+        // Second call goes straight to the fallback: one request, no wasted attempt.
+        handler.SetResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"b"}]}}]}""");
+        var result = await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+
+        result.ShouldBe("b");
+        handler.RequestCount.ShouldBe(3);
+        handler.LastRequest!.RequestUri!.ToString().ShouldContain("models/gemini-fallback:generateContent");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_CooledModel_IsStillUsedAsLastResort_AndRecovers()
+    {
+        var (client, handler) = Build();
+        handler.EnqueueResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
+        handler.EnqueueResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}""");
+        await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+
+        // Now the fallback is busy; the cooled main model is tried last and answers.
+        handler.EnqueueResponse(HttpStatusCode.ServiceUnavailable, """{"error":{"code":503}}""");
+        handler.EnqueueResponse(HttpStatusCode.OK, """{"candidates":[{"content":{"parts":[{"text":"main is back"}]}}]}""");
+        var result = await client.GenerateAsync("i", "t", TestContext.Current.CancellationToken);
+
+        result.ShouldBe("main is back");
+        handler.LastRequest!.RequestUri!.ToString().ShouldContain("models/gemini-2.5-flash:generateContent");
+        client.CoolingDown.ShouldBe(["gemini-fallback"]);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_DoesNotCoolModel_OnAuthError()
+    {
+        var (client, handler) = Build();
+        handler.SetResponse(HttpStatusCode.Unauthorized, """{"error":{"code":401}}""");
+
+        await Should.ThrowAsync<HttpRequestException>(() =>
+            client.GenerateAsync("i", "t", TestContext.Current.CancellationToken)
+        );
+        client.CoolingDown.ShouldBeEmpty();
     }
 }
